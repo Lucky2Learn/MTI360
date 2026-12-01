@@ -30,7 +30,7 @@ services:
   # PostgreSQL 18 (pgvector build; the extension is NOT enabled yet)
   # --------------------------------------------------------------------------
   postgres:
-    image: pgvector/pgvector:0.8.6-pg18-trixie
+    image: pgvector/pgvector:0.8.7-pg18-trixie
     profiles: ["infra"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mti360}
@@ -58,7 +58,7 @@ services:
   # Redis 8.8: authentication rate limits (T01-04); cache and queue later.
   # --------------------------------------------------------------------------
   redis:
-    image: redis:8.8-alpine
+    image: redis:8.12-alpine
     profiles: ["infra"]
     ports:
       - "127.0.0.1:${REDIS_PORT:-16379}:6379"
@@ -78,7 +78,7 @@ services:
   # as root only to fix /data ownership, then drops to the "seaweed" user.
   # --------------------------------------------------------------------------
   object-storage:
-    image: chrislusf/seaweedfs:4.47
+    image: chrislusf/seaweedfs:4.55
     profiles: ["infra"]
     command:
       - mini
@@ -106,7 +106,7 @@ services:
 
   # One-shot: create the private application bucket (idempotent).
   object-storage-init:
-    image: chrislusf/seaweedfs:4.47
+    image: chrislusf/seaweedfs:4.55
     profiles: ["infra"]
     entrypoint: ["/bin/sh", "/init/create-bucket.sh"]
     environment:
@@ -127,7 +127,7 @@ services:
   # Mailpit 1.31 — local SMTP catcher and web UI (password-reset email, T01-04).
   # --------------------------------------------------------------------------
   mailpit:
-    image: axllent/mailpit:v1.31
+    image: axllent/mailpit:v1.33
     profiles: ["infra"]
     ports:
       - "127.0.0.1:${MAILPIT_SMTP_PORT:-11025}:1025"
