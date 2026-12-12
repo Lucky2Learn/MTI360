@@ -46,8 +46,11 @@ overrides:
   # patched 10.x exists. typescript-estree 8.73.0 moves to ^11.0.1 with the same single
   # minimatch(path, pattern, { dot: true }) call, but is not yet past minimumReleaseAge.
   # eslint's own minimatch 3.x is not affected and is deliberately not overridden.
-  # Remove: when typescript-eslint is upgraded to >=8.73.0.
-  "@typescript-eslint/typescript-estree>minimatch": ^11.0.1
+  # Floor 11.0.10: minimatch >=11.0.6 <=11.0.9 has a shared-matcher cache bypass
+  # (GHSA-3924-r96c-gp9w, low).
+  # Remove: when typescript-eslint is upgraded to >=8.73.0 (its minimatch range must
+  # then exclude the vulnerable versions too).
+  "@typescript-eslint/typescript-estree>minimatch": ^11.0.10
 
 # Run package scripts with pnpm's cross-platform shell so the same POSIX-style
 # syntax (e.g. ${API_PORT:-8100}) works on Windows, macOS, Linux and CI.
