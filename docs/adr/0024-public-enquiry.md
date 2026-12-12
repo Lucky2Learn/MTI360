@@ -15,7 +15,7 @@ Slice 02-4 lets a prospective student send an enquiry to an institute from a pag
 2. **The institute is resolved only from a verified, platform-issued hostname.** Never from a body, query, path or header the client controls.
 3. **PostgreSQL transactional outbox** for the acknowledgement email; a Python worker; Redis only as a wake-up hint. No Celery, RabbitMQ or Kafka (L9).
 4. **Two new tables:** institute domains (`tenant_domains`) and the outbox (`outbox_messages`).
-5. **Consent is mandatory and versioned.** **Retention: 12 months, configurable.** **Minimal personal data.**
+5. **Consent is mandatory and versioned.** **Retention: 12 months, part of the consent version** (amended 2026-11-21, PR #40 review: originally "configurable"; a different period is different consent wording, so it needs a new version). **Minimal personal data.**
 
 ## Implementation decisions
 
@@ -49,7 +49,8 @@ Slice 02-4 lets a prospective student send an enquiry to an institute from a pag
 - A `NEW` lead, `source = WEBSITE`, institute pool (`campus_id` NULL), no owner, **no creator**. `leads.created_by_membership_id` becomes nullable, but a CHECK allows NULL **only for a `WEBSITE` lead with consent evidence**.
 - `leads.consent_version` and `leads.consented_at` (set together, CHECK). Version `enquiry-2026-10`; the wording is rebuilt from the version and the retention months recorded in the `CREATED` activity. A submission naming another version is `422 consent_outdated` (stale page).
 - The message is the lead's first note (`NOTE` activity, no actor). The `CREATED` activity records `channel = public_enquiry`, the consent version, the retention months and a count of possible duplicates. The `lead.created` audit event (realm `public`, the resolved tenant) carries flags only, never contact data.
-- **Retention:** 12 months (`ENQUIRY_RETENTION_MONTHS`), stated in the consent text and the privacy notice. **No deletion job exists yet**: a retention job needs its own approval, design and tests.
+- **Retention:** 12 months, stated in the consent text and the privacy notice. The period belongs to the consent version (`CONSENT_RETENTION_MONTHS` next to `CONSENT_VERSION`); `ENQUIRY_RETENTION_MONTHS` must equal it or the API refuses to start, so the stated period cannot drift from the version a visitor accepted. A unit test pins each version's exact wording and period: changing either without a new version fails the build. **No deletion job exists yet**: a retention job needs its own approval, design and tests.
+- **Production gate:** public enquiry must not be enabled in production (no institute host issued, no production traffic) until the wording has passed legal review **and** the retention workflow is approved, built and tested. Both are open.
 - Wording: [docs/legal/enquiry-privacy-notice.md](../legal/enquiry-privacy-notice.md) is a **draft for review, not legal advice or approval**.
 
 ### Transactional outbox and worker

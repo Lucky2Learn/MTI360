@@ -13,6 +13,8 @@ the application's checks are bypassed on purpose:
 * one ACTIVE allocation per admission; capacity, dates and status rules;
 * the seat-count trigger: allocation only into an OPEN batch, never beyond
   capacity, ended allocations decrement and are immutable;
+* migration 0015: every column written at creation is immutable, a row is
+  inserted ACTIVE, and the end details are written only by ACTIVE → ENDED;
 * ``admissions.status`` accepts ENROLLED;
 * migration 0014: down (tables, function, permissions removed; ENROLLED back
   to ADMITTED), up again; ``alembic check`` clean.
@@ -464,6 +466,209 @@ async def test_the_seat_count_trigger_enforces_open_and_capacity(
         )
     )
     assert "history cannot be changed" in message
+
+
+HISTORY = "history cannot be changed"
+END_ALLOCATION = (
+    "UPDATE batch_allocations SET status = 'ENDED', end_reason = 'WITHDRAWN', "
+    "end_note = 'Left the course', ended_at = now(), ended_by_membership_id = :m, "
+    "version = version + 1, updated_at = now() WHERE id = :id"
+)
+
+
+async def _evidence_changes(
+    database: DatabaseUnderTest, world: World, a: Rows
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """Each change keeps every CHECK, foreign key and RLS rule satisfied, so the trigger
+    alone has to refuse it (``SET …``, parameters)."""
+    other_batch = uuid.uuid7()
+    await _owner(database, INSERT_BATCH, **_batch(a, id=other_batch))
+    third_student, third_admission = await _admitted(
+        database, a.tenant, a.membership, a.course, a.campus
+    )
+    return [
+        ("id", "id = :v", {"v": uuid.uuid7()}),
+        ("batch_id", "batch_id = :v", {"v": other_batch}),
+        (
+            "admission_id, student_id",
+            "admission_id = :v, student_id = :s",
+            {"v": third_admission, "s": third_student},
+        ),
+        (
+            "payment_basis",
+            "payment_basis = 'PAID', override_reason = NULL, override_invoice_state = NULL",
+            {},
+        ),
+        ("override_reason", "override_reason = 'Scholarship confirmed'", {}),
+        ("override_invoice_state", "override_invoice_state = 'ISSUED'", {}),
+        ("override_outstanding_minor", "override_outstanding_minor = 4500000", {}),
+        (
+            "transferred_from_id",
+            "payment_basis = 'TRANSFER', override_reason = NULL, "
+            "override_invoice_state = NULL, transferred_from_id = :v",
+            {"v": a.allocation},
+        ),
+        ("allocated_at", "allocated_at = allocated_at - interval '1 day'", {}),
+        (
+            "allocated_by_membership_id",
+            "allocated_by_membership_id = :v",
+            {"v": world.memberships["bob_a"]},
+        ),
+        ("created_at", "created_at = created_at - interval '1 day'", {}),
+    ]
+
+
+async def _fresh_allocation(app_db: async_sessionmaker[AsyncSession], a: Rows) -> uuid.UUID:
+    """An OVERRIDE allocation of the second admission, with no activity referencing it."""
+    allocation = uuid.uuid7()
+    await _run(app_db, INSERT_ALLOCATION, tenant=a.tenant, **_allocation(a, id=allocation))
+    return allocation
+
+
+async def test_allocation_creation_evidence_is_immutable_while_active(
+    migrated_database: DatabaseUnderTest,
+    app_db: async_sessionmaker[AsyncSession],
+    world: World,
+    rows: tuple[Rows, Rows],
+) -> None:
+    a, b = rows
+    allocation = await _fresh_allocation(app_db, a)
+    for name, assignment, params in await _evidence_changes(migrated_database, world, a):
+        message = await _error(
+            _run(
+                app_db,
+                f"UPDATE batch_allocations SET {assignment} WHERE id = :id",
+                tenant=a.tenant,
+                id=allocation,
+                **params,
+            )
+        )
+        assert HISTORY in message, (name, message)
+    # Course, campus and tenant are bound by the composite keys and RLS before the
+    # trigger runs; the update is refused either way.
+    for name, assignment, value in (
+        ("course_id", "course_id = :v", a.other_course),
+        ("campus_id", "campus_id = :v", a.other_campus),
+        ("tenant_id", "tenant_id = :v", b.tenant),
+    ):
+        message = await _error(
+            _run(
+                app_db,
+                f"UPDATE batch_allocations SET {assignment} WHERE id = :id",
+                tenant=a.tenant,
+                id=allocation,
+                v=value,
+            )
+        )
+        assert message, name
+    # Nothing changed, and the seat is still counted.
+    count = "SELECT allocated_count FROM batches WHERE id = :id"
+    assert await _run(app_db, count, tenant=a.tenant, id=a.batch) == {2}
+    assert await _run(
+        app_db,
+        "SELECT payment_basis || ':' || override_reason || ':' || status "
+        "FROM batch_allocations WHERE id = :id",
+        tenant=a.tenant,
+        id=allocation,
+    ) == {"OVERRIDE:Sponsor pays:ACTIVE"}
+
+
+async def test_end_fields_are_written_only_by_the_active_to_ended_transition(
+    migrated_database: DatabaseUnderTest,
+    app_db: async_sessionmaker[AsyncSession],
+    world: World,
+    rows: tuple[Rows, Rows],
+) -> None:
+    a, _ = rows
+    allocation = await _fresh_allocation(app_db, a)
+    # An ACTIVE row cannot carry end details.
+    for assignment in (
+        "end_reason = 'WITHDRAWN', end_note = 'Left'",
+        "ended_at = now()",
+        "ended_by_membership_id = :m",
+    ):
+        message = await _error(
+            _run(
+                app_db,
+                f"UPDATE batch_allocations SET {assignment} WHERE id = :id",
+                tenant=a.tenant,
+                id=allocation,
+                m=a.membership,
+            )
+        )
+        assert "check constraint" in message, assignment
+    # An ENDED row cannot be inserted: the end details exist only through the transition.
+    third_student, third_admission = await _admitted(
+        migrated_database, a.tenant, a.membership, a.course, a.campus
+    )
+    message = await _error(
+        _run(
+            app_db,
+            "INSERT INTO batch_allocations (id, tenant_id, batch_id, course_id, campus_id, "
+            "admission_id, student_id, status, payment_basis, override_reason, "
+            "override_invoice_state, allocated_by_membership_id, end_reason, end_note, "
+            "ended_at, ended_by_membership_id, version) VALUES (:id, :t, :batch, :course, "
+            ":campus, :admission, :student, 'ENDED', 'OVERRIDE', 'Sponsor pays', "
+            "'NO_INVOICE', :m, 'WITHDRAWN', 'Left', now(), :m, 1)",
+            tenant=a.tenant,
+            **_allocation(a, admission=third_admission, student=third_student),
+        )
+    )
+    assert HISTORY in message
+    # The transition itself is allowed (with version and updated_at) and frees the seat.
+    count = "SELECT allocated_count FROM batches WHERE id = :id"
+    assert await _run(app_db, count, tenant=a.tenant, id=a.batch) == {2}
+    assert await _run(app_db, END_ALLOCATION, tenant=a.tenant, id=allocation, m=a.membership) == 1
+    assert await _run(app_db, count, tenant=a.tenant, id=a.batch) == {1}
+    # Once ENDED, the end details are as immutable as the rest.
+    for assignment in (
+        "end_reason = 'TRANSFERRED'",
+        "end_note = 'Rewritten reason'",
+        "ended_at = ended_at - interval '1 day'",
+        "ended_by_membership_id = :other",
+        "version = version + 1",
+        "updated_at = now()",
+        "status = 'ACTIVE', end_reason = NULL, end_note = NULL, ended_at = NULL, "
+        "ended_by_membership_id = NULL",
+    ):
+        message = await _error(
+            _run(
+                app_db,
+                f"UPDATE batch_allocations SET {assignment} WHERE id = :id",
+                tenant=a.tenant,
+                id=allocation,
+                other=world.memberships["bob_a"],
+            )
+        )
+        assert HISTORY in message, assignment
+    assert await _run(app_db, count, tenant=a.tenant, id=a.batch) == {1}
+
+
+async def test_allocation_creation_evidence_is_immutable_after_it_ends(
+    migrated_database: DatabaseUnderTest,
+    app_db: async_sessionmaker[AsyncSession],
+    world: World,
+    rows: tuple[Rows, Rows],
+) -> None:
+    a, _ = rows
+    allocation = await _fresh_allocation(app_db, a)
+    await _run(app_db, END_ALLOCATION, tenant=a.tenant, id=allocation, m=a.membership)
+    for name, assignment, params in await _evidence_changes(migrated_database, world, a):
+        message = await _error(
+            _run(
+                app_db,
+                f"UPDATE batch_allocations SET {assignment} WHERE id = :id",
+                tenant=a.tenant,
+                id=allocation,
+                **params,
+            )
+        )
+        assert HISTORY in message, (name, message)
+    # The runtime role still cannot delete history.
+    message = await _error(
+        _run(app_db, "DELETE FROM batch_allocations WHERE id = :id", tenant=a.tenant, id=allocation)
+    )
+    assert "permission denied" in message
 
 
 async def test_capacity_is_enforced_by_the_database_alone(

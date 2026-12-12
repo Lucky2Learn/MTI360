@@ -279,6 +279,7 @@ class Settings(BaseSettings):
     # The same contact and course again within this window is acknowledged, not stored.
     enquiry_duplicate_window_seconds: int = Field(default=600, ge=1, le=86_400)
     # How long enquiry personal data is kept (stated in the consent text; no deletion job yet).
+    # Must equal the consent version's period; checked at startup (app.main.enquiry_config).
     enquiry_retention_months: int = Field(default=12, ge=1, le=120)
     # Outbox worker: delivery attempts, reclaim after a crash, idle wait between polls.
     outbox_max_attempts: int = Field(default=6, ge=1, le=20)

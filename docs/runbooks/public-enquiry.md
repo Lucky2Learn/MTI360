@@ -2,6 +2,8 @@
 
 How to run, operate and check the institute enquiry page at `https://<slug>.<PUBLIC_SITE_DOMAIN>/enquiry`. The design is in [ADR-0024](../adr/0024-public-enquiry.md).
 
+> **Not for production yet.** Do not issue institute addresses or send production traffic to the enquiry page until the consent wording has passed legal review **and** the retention workflow (what happens to enquiry data after the retention period) is approved, built and tested. See [the consent notice draft](../legal/enquiry-privacy-notice.md).
+
 ## 1. Run it locally
 
 Browsers resolve `<anything>.localhost` to this machine, so a local institute address is `http://konkan.localhost:3100/enquiry`.
@@ -24,7 +26,7 @@ Browsers resolve `<anything>.localhost` to this machine, so a local institute ad
 | `ENQUIRY_IP_LIMIT` / `_WINDOW_SECONDS` | 5 / 600 | Enquiries per client IP |
 | `ENQUIRY_TENANT_LIMIT` / `_WINDOW_SECONDS` | 200 / 3600 | Enquiries per institute |
 | `ENQUIRY_DUPLICATE_WINDOW_SECONDS` | 600 | The same contact and course again is acknowledged, not stored |
-| `ENQUIRY_RETENTION_MONTHS` | 12 | Stated in the consent text; **no deletion job yet** |
+| `ENQUIRY_RETENTION_MONTHS` | 12 | Stated in the consent text. Must equal the consent version's period (12 for `enquiry-2026-10`) or the API refuses to start; another period needs a new consent version ([notice](../legal/enquiry-privacy-notice.md)). **No deletion job yet** |
 | `OUTBOX_MAX_ATTEMPTS` / `OUTBOX_STALE_SECONDS` / `OUTBOX_POLL_SECONDS` | 6 / 300 / 5 | Worker retries, crash reclaim, idle poll |
 
 - **Worker:** `python -m app.worker` runs until stopped, and any number of copies can run side by side. Use `--once` for a single pass.

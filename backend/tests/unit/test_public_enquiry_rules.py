@@ -5,10 +5,17 @@ from datetime import timedelta
 import pytest
 from starlette.requests import Request
 
+from app.core.config import ConfigurationError, Settings
 from app.core.errors import ValidationFailedError
 from app.core.net import request_host
 from app.core.outbox import error_name, retry_delay
-from app.modules.enquiries.domain import CONSENT_VERSION, consent_text, privacy_notice
+from app.main import enquiry_config
+from app.modules.enquiries.domain import (
+    CONSENT_RETENTION_MONTHS,
+    CONSENT_VERSION,
+    consent_text,
+    privacy_notice,
+)
 from app.modules.enquiries.schemas import EnquiryRequest
 from app.modules.enquiries.service import _clean, _same_origin
 from app.modules.tenants.sites import (
@@ -128,6 +135,42 @@ def test_the_consent_and_notice_state_the_retention_period() -> None:
         "Konkan Maritime Training Institute", 12
     )
     assert "18 months" in privacy_notice("Konkan Maritime Training Institute", 18)
+
+
+# The exact wording of every consent version (``{institute}`` as written). Changing the
+# consent text, the privacy notice or the retention period without issuing a new
+# CONSENT_VERSION fails here; a new version must be added here deliberately, after the
+# wording's legal review (docs/legal/enquiry-privacy-notice.md).
+CONSENT_WORDING: dict[str, tuple[str, str]] = {
+    "enquiry-2026-10": (
+        "I agree that {institute} may use the details in this form to answer my enquiry and "
+        "to contact me about its courses by email, phone or message. My details are kept for "
+        "up to 12 months and are not shared with other institutes.",
+        "{institute} receives your enquiry through MTI 360, which hosts this page for the "
+        "institute. We collect only your name, contact details, the course you are interested "
+        "in and your message, and use them only to respond to you. We keep them for up to 12 "
+        "months. To see, correct or delete your details, contact {institute}.",
+    ),
+}
+
+
+def test_the_consent_wording_and_retention_belong_to_the_consent_version() -> None:
+    assert CONSENT_VERSION in CONSENT_WORDING, "a new consent version must record its wording"
+    consent, notice = CONSENT_WORDING[CONSENT_VERSION]
+    assert consent_text("{institute}", CONSENT_RETENTION_MONTHS) == consent, (
+        "the consent wording or retention changed: issue a new CONSENT_VERSION"
+    )
+    assert privacy_notice("{institute}", CONSENT_RETENTION_MONTHS) == notice, (
+        "the privacy notice or retention changed: issue a new CONSENT_VERSION"
+    )
+
+
+def test_another_retention_period_needs_a_new_consent_version() -> None:
+    assert enquiry_config(Settings(_env_file=None)).retention_months == CONSENT_RETENTION_MONTHS
+    for months in (CONSENT_RETENTION_MONTHS - 1, CONSENT_RETENTION_MONTHS + 6):
+        with pytest.raises(ConfigurationError, match="needs a new consent version") as raised:
+            enquiry_config(Settings(_env_file=None, enquiry_retention_months=months))
+        assert CONSENT_VERSION in str(raised.value)
 
 
 def test_unknown_fields_such_as_a_tenant_are_refused() -> None:

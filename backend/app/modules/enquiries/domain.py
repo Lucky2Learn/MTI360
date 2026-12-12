@@ -15,7 +15,14 @@
 from typing import Final
 
 CONSENT_VERSION: Final = "enquiry-2026-10"
-"""Change it whenever :func:`consent_text` or :func:`privacy_notice` changes."""
+"""Change it whenever :func:`consent_text`, :func:`privacy_notice` or
+:data:`CONSENT_RETENTION_MONTHS` changes. ``tests/unit/test_public_enquiry_rules.py``
+pins the wording of each version, so a change without a new version fails."""
+
+CONSENT_RETENTION_MONTHS: Final = 12
+"""The retention period stated in the wording of :data:`CONSENT_VERSION`. A different
+period is different wording: it needs a new consent version (and its legal review).
+``ENQUIRY_RETENTION_MONTHS`` must equal it, or the application refuses to start."""
 
 MESSAGE_MAX_LENGTH: Final = 1000
 HONEYPOT_FIELD: Final = "website"

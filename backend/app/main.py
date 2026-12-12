@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from app.api import mount_api, operation_id
-from app.core.config import Settings, get_settings
+from app.core.config import ConfigurationError, Settings, get_settings
 from app.core.db import create_engine, create_sessionmaker
 from app.core.errors import install_exception_handlers
 from app.core.logging import configure_logging
@@ -29,6 +29,7 @@ from app.core.outbox import OutboxSignal
 from app.core.ratelimit import Limit, RedisRateLimiter
 from app.integrations.email import SmtpEmailSender
 from app.integrations.storage import S3ObjectStorage
+from app.modules.enquiries.domain import CONSENT_RETENTION_MONTHS, CONSENT_VERSION
 from app.modules.enquiries.service import RATE_LIMIT_NAMESPACE as ENQUIRY_RATE_LIMIT_NAMESPACE
 from app.modules.enquiries.service import EnquiryConfig, PublicEnquiries
 from app.modules.identity.members import MemberAdmin
@@ -204,7 +205,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def enquiry_config(settings: Settings) -> EnquiryConfig:
-    """Public enquiry limits and retention from the settings (Phase 02-4)."""
+    """Public enquiry limits and retention from the settings (Phase 02-4).
+
+    The retention period is part of the consent wording, so it cannot be changed by
+    configuration alone: a period other than the current consent version's stops the
+    application at startup until a new consent version is issued."""
+    if settings.enquiry_retention_months != CONSENT_RETENTION_MONTHS:
+        raise ConfigurationError(
+            [
+                "ENQUIRY_RETENTION_MONTHS: must equal the retention period of consent "
+                f"version {CONSENT_VERSION} ({CONSENT_RETENTION_MONTHS} months); a "
+                "different period needs a new consent version"
+            ]
+        )
     return EnquiryConfig(
         ip_limit=Limit(settings.enquiry_ip_limit, settings.enquiry_ip_window_seconds),
         tenant_limit=Limit(settings.enquiry_tenant_limit, settings.enquiry_tenant_window_seconds),

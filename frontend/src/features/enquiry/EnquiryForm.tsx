@@ -212,7 +212,9 @@ export function EnquiryForm({ form }: { form: EnquiryFormWire }) {
       >
         <Alert tone="success" title="Thank you, we've received your enquiry">
           {form.institute_name} will contact you soon.
-          {email.trim() ? " We've also sent a confirmation to your email." : ""}
+          {email.trim()
+            ? " We'll also try to send a confirmation to your email. It can take a few minutes, and if it doesn't arrive, your enquiry has still been received."
+            : ""}
         </Alert>
         <div>
           <Button variant="secondary" onPress={reset}>

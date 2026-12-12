@@ -177,6 +177,15 @@ describe("hosted enquiry page", () => {
       "Thank you, we've received your enquiry",
     );
     expect(confirmation).toBeInTheDocument();
+    // The email goes out later through the outbox and may fail: never claim it was sent.
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent(
+      "We'll also try to send a confirmation to your email.",
+    );
+    expect(notice).toHaveTextContent(
+      "if it doesn't arrive, your enquiry has still been received.",
+    );
+    expect(notice).not.toHaveTextContent(/we've (also )?sent/i);
     expect(api.callsTo("POST /public/enquiries")).toHaveLength(1);
     expect(api.callsTo("POST /public/enquiries")[0]!.body).toEqual({
       full_name: "Ananya Iyer",
